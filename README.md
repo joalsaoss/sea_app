@@ -10,15 +10,21 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-La primera ejecución crea el esquema (28 tablas) y siembra datos de muestra.
+La primera ejecución crea el esquema (28 tablas) y siembra datos de muestra
+(`sea.db` es local y regenerable: no está versionado — si lo borras, se vuelve
+a sembrar solo en el siguiente arranque). El seed incluye 2 programas
+(Ing. Electrónica e Ing. de Sistemas) y 6 espacios académicos con perfiles de
+desempeño distintos, para que el RBAC y los dashboards por rol se noten.
 
 ## Usuarios de prueba (contraseña: `clave123`)
 
 | Correo | Rol | Alcance |
 |---|---|---|
-| docente1@usta.edu.co | docente | Solo sus espacios |
-| coordinador@usta.edu.co | coordinador | Su programa |
-| decano@usta.edu.co | decano | Su facultad |
+| docente1@usta.edu.co | docente | Sus espacios (Ing. Electrónica) |
+| docente4@usta.edu.co | docente | Sus espacios (Ing. de Sistemas) |
+| coordinador@usta.edu.co | coordinador | Su programa (Ing. Electrónica) |
+| coordinador2@usta.edu.co | coordinador | Su programa (Ing. de Sistemas) |
+| decano@usta.edu.co | decano | Su facultad (ambos programas) |
 | admin@usta.edu.co | admin | Toda la universidad |
 | analista@usta.edu.co | analista | Todo, sin datos personales (PII enmascarada) |
 
@@ -35,7 +41,7 @@ security/      rbac.py             → roles, guards de página, filtro_por_rol 
                auth.py             → autenticación, hashing, guard de sesión
 pages/         1_Mis_espacios.py   → el docente elige espacio
                2_Calificar.py      → captura de hitos (corazón de la app)
-               3_Dashboard.py      → indicadores por alcance
+               3_Dashboard.py      → dashboard diferenciado por rol (grano y foco distintos)
 app.py                             → login y arranque
 ```
 
@@ -47,6 +53,11 @@ app.py                             → login y arranque
 3. **Filtrado por rol** (`rbac.filtro_por_rol`): la protección real. Se aplica en el
    repositorio; el usuario nunca recibe filas fuera de su alcance. Un docente que intenta
    abrir una asignación ajena recibe 0 filas, no un "ocultar" en la UI.
+
+Sobre esta base, el Dashboard va un paso más allá: no solo filtra filas, también
+adapta grano y foco a cada rol (docente ve estudiantes concretos en riesgo,
+coordinador compara espacios de su programa, decano compara programas de su
+facultad) — ver `repository/repositories.py: dash_docente/dash_coordinador/dash_decano`.
 
 ## Modelo de datos — 28 tablas en 7 dominios
 

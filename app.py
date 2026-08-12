@@ -35,8 +35,11 @@ def pantalla_login():
 
     with st.expander("Usuarios de prueba (demo)"):
         st.markdown(
-            "- **docente1@usta.edu.co** — rol docente (ve solo sus espacios)\n"
-            "- **coordinador@usta.edu.co** — ve su programa\n"
+            "- **docente1@usta.edu.co** — docente, Ing. Electrónica (ve solo sus espacios)\n"
+            "- **docente4@usta.edu.co** — docente, Ing. de Sistemas (ve solo sus espacios)\n"
+            "- **coordinador@usta.edu.co** — coordinador, Ing. Electrónica (ve su programa)\n"
+            "- **coordinador2@usta.edu.co** — coordinador, Ing. de Sistemas (ve su programa)\n"
+            "- **decano@usta.edu.co** — decano (ve su facultad, ambos programas)\n"
             "- **admin@usta.edu.co** — ve todo\n"
             "- **analista@usta.edu.co** — ve todo, sin datos personales\n\n"
             "Contraseña para todos: `clave123`")
