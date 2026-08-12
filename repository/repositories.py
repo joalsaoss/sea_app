@@ -7,7 +7,7 @@ from __future__ import annotations
 import pandas as pd
 
 from repository.db import get_conn
-from security.rbac import UsuarioSesion, filtro_por_rol
+from security.rbac import UsuarioSesion, filtro_por_rol, enmascara_pii
 from security import auth as _auth  # para autenticación
 from domain import calculations as calc
 
@@ -188,3 +188,102 @@ def periodo_activo() -> dict | None:
     row = conn.execute("SELECT * FROM periodo WHERE estado='activo' LIMIT 1").fetchone()
     conn.close()
     return dict(row) if row else None
+
+
+# ══════════ Agregaciones para dashboards diferenciados por rol ══════════
+def evaluaciones_en_alcance(u: UsuarioSesion, id_periodo: int) -> pd.DataFrame:
+    """Todas las evaluaciones que el rol puede ver, enriquecidas con VAA, ICFES
+    normalizado y brecha. Base común de los dashboards. Respeta filtro_por_rol."""
+    where, params = filtro_por_rol(u)
+    conn = get_conn()
+    df = pd.read_sql_query(f"""
+        SELECT prog.id_programa, prog.nombre AS programa,
+               esp.id_espacio, esp.nombre AS espacio, esp.comp_icfes,
+               asig.id_docente, m.id_matricula, ev.id_ra,
+               ev.h1, ev.h2, ev.h3,
+               ic.puntaje_mat, ic.puntaje_lect, ic.puntaje_cien
+        FROM evaluacion_hito ev
+        JOIN matricula m ON m.id_matricula = ev.id_matricula
+        JOIN asignacion_docente asig ON asig.id_asignacion = m.id_asignacion
+        JOIN espacio_academico esp ON esp.id_espacio = asig.id_espacio
+        JOIN programa prog ON prog.id_programa = esp.id_programa
+        LEFT JOIN icfes ic ON ic.id_estudiante = m.id_estudiante
+        WHERE asig.id_periodo = :per AND {where}
+    """, conn, params={**params, "per": id_periodo})
+    conn.close()
+    if df.empty:
+        return df
+    df["vaa"] = df.apply(lambda r: calc.calc_vaa(r["h1"], r["h2"], r["h3"]), axis=1)
+    df = df.dropna(subset=["vaa"])
+    # ICFES base según la competencia del espacio
+    col = {"Matemáticas": "puntaje_mat", "Lectura Crítica": "puntaje_lect", "Ciencias Naturales": "puntaje_cien"}
+    df["icfes_base"] = df.apply(lambda r: r.get(col.get(r["comp_icfes"], "puntaje_cien")), axis=1)
+    df["icfes_pond"] = df["icfes_base"].apply(calc.icfes_a_escala_sea)
+    df["nivel"] = df["vaa"].apply(calc.nivel_vaa)
+    df["brecha"] = df.apply(lambda r: calc.brecha(r["vaa"], r["icfes_pond"]), axis=1)
+    return df
+
+
+def dash_docente(u: UsuarioSesion, id_periodo: int) -> dict:
+    """Vista operativa: estudiantes concretos en riesgo + desglose por RA."""
+    df = evaluaciones_en_alcance(u, id_periodo)
+    if df.empty:
+        return {"vacio": True}
+    # VAA por estudiante (promedio de sus RA)
+    por_est = df.groupby(["id_matricula", "espacio"])["vaa"].mean().round(2).reset_index()
+    por_est["nivel"] = por_est["vaa"].apply(calc.nivel_vaa)
+    en_riesgo = por_est[por_est["nivel"] == "Recuperación"].sort_values("vaa")
+    # Añadir nombre (con enmascarado si aplica)
+    nombres = _nombres_por_matricula(list(en_riesgo["id_matricula"]))
+    en_riesgo = en_riesgo.copy()
+    en_riesgo["estudiante"] = en_riesgo["id_matricula"].map(
+        lambda m: enmascara_pii(u, {"nombre": nombres.get(m, "—")})["nombre"])
+    # Desglose por RA (promedio VAA por RA)
+    por_ra = df.groupby("id_ra")["vaa"].mean().round(2)
+    return {"vacio": False, "en_riesgo": en_riesgo[["estudiante", "espacio", "vaa"]],
+            "n_riesgo": len(en_riesgo), "por_ra": por_ra,
+            "vaa_prom": round(df["vaa"].mean(), 2)}
+
+
+def dash_coordinador(u: UsuarioSesion, id_periodo: int) -> dict:
+    """Vista táctica: comparación entre espacios del programa."""
+    df = evaluaciones_en_alcance(u, id_periodo)
+    if df.empty:
+        return {"vacio": True}
+    g = df.groupby("espacio").agg(
+        vaa_prom=("vaa", "mean"),
+        evaluaciones=("vaa", "size"),
+        pct_recuperacion=("nivel", lambda s: (s == "Recuperación").mean() * 100),
+    ).round(2).sort_values("vaa_prom")
+    return {"vacio": False, "por_espacio": g,
+            "vaa_prom": round(df["vaa"].mean(), 2),
+            "n_espacios": df["espacio"].nunique()}
+
+
+def dash_decano(u: UsuarioSesion, id_periodo: int) -> dict:
+    """Vista estratégica: comparación entre programas de la facultad."""
+    df = evaluaciones_en_alcance(u, id_periodo)
+    if df.empty:
+        return {"vacio": True}
+    g = df.groupby("programa").agg(
+        vaa_prom=("vaa", "mean"),
+        brecha_prom=("brecha", "mean"),
+        pct_recuperacion=("nivel", lambda s: (s == "Recuperación").mean() * 100),
+    ).round(2).sort_values("vaa_prom")
+    return {"vacio": False, "por_programa": g,
+            "vaa_prom": round(df["vaa"].mean(), 2),
+            "n_programas": df["programa"].nunique()}
+
+
+def _nombres_por_matricula(matriculas: list) -> dict:
+    if not matriculas:
+        return {}
+    conn = get_conn()
+    q = ",".join("?" * len(matriculas))
+    rows = conn.execute(f"""
+        SELECT m.id_matricula, pii.nombre
+        FROM matricula m JOIN estudiante_pii pii ON pii.id_estudiante = m.id_estudiante
+        WHERE m.id_matricula IN ({q})
+    """, matriculas).fetchall()
+    conn.close()
+    return {r["id_matricula"]: r["nombre"] for r in rows}

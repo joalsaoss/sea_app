@@ -4,3 +4,5 @@ sea.db
 .streamlit/secrets.toml
 venv/
 GUIA_ClaudeCode.md
+.claude/
+.agents/
